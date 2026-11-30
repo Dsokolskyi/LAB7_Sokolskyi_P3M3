@@ -1,259 +1,86 @@
-# Лабораторна робота: Android Privacy Codelab (PhotoLog)
+# Лабораторна робота: Android Privacy Codelab
 
-**Тема:** Підвищення приватності Android-застосунку: найкращі практики роботи з дозволами, геолокацією, медіафайлами та аудитом доступу до даних.
+Завдання: пройти codelab від Google [Android Privacy Codelab](https://developer.android.com/codelabs/android-privacy-codelab#0) і зробити застосунок PhotoLog більш «приватним», тобто щоб він не просив у користувача зайвих дозволів і не брав зайвих даних.
 
-**Джерело завдання:** [Android Privacy Codelab](https://developer.android.com/codelabs/android-privacy-codelab#0)
+PhotoLog — це простий фотощоденник: можна створити запис з датою, містом і кількома фото (з галереї або з камери).
 
-**Мета роботи:** на прикладі застосунку PhotoLog (фотощоденник) навчитися:
+## Що було не так на початку
 
-- запитувати runtime-дозволи в контексті (in-context) і пояснювати користувачу, навіщо вони потрібні;
-- зменшувати доступ застосунку до геолокації (лише приблизна локація);
-- використовувати системний Android Photo Picker замість дозволів на доступ до сховища;
-- відстежувати доступ до приватних даних за допомогою Data Access Audit API.
+Коли я запустив стартову версію (`PhotoLog_start`), то побачив такі проблеми:
 
----
+- одразу після запуску застосунок просить купу дозволів: камеру, геолокацію, доступ до фото;
+- поки не даси всі дозволи, далі не пустить;
+- просить точну геолокацію, хоча потрібне тільки місто;
+- для вибору фото використовує свою галерею, тому просить доступ до всіх фото на телефоні;
+- ніяк не відстежує, коли звертається до приватних даних.
 
-## Зміст
+У codelab наводять опитування Pew Research: 84% американців вважають, що не контролюють свої дані, а 52% відмовлялися від сервісу через питання приватності. Тож це реально впливає на те, чи будуть люди користуватися застосунком.
 
-1. [Вихідний стан застосунку](#1-вихідний-стан-застосунку)
-2. [Налаштування середовища](#2-налаштування-середовища)
-3. [Запит дозволів у контексті](#3-запит-дозволів-у-контексті)
-4. [Зменшення доступу до геолокації](#4-зменшення-доступу-до-геолокації)
-5. [Мінімізація дозволів на сховище: Photo Picker](#5-мінімізація-дозволів-на-сховище-photo-picker)
-6. [Data Access Audit API](#6-data-access-audit-api)
-7. [Перелік змінених файлів](#7-перелік-змінених-файлів)
-8. [Перевірка результату](#8-перевірка-результату)
-9. [Висновки](#9-висновки)
+## Хід роботи
 
----
+### 1. Підготовка
 
-## 1. Вихідний стан застосунку
+Склонував репозиторій:
 
-Стартовий застосунок `PhotoLog_start` складався з таких екранів:
-
-| Екран | Призначення |
-|---|---|
-| Permission Screen | Вимагає надати **всі** дозволи ще до входу в застосунок |
-| Home Screen | Список збережених фотозаписів |
-| Add Log Screen | Створення запису: дата, місто, фото з галереї або камери |
-| Camera Screen | Зйомка фото камерою |
-
-Проблеми приватності у вихідній версії:
-
-1. Одразу після запуску користувач отримує кілька системних запитів дозволів поспіль (камера, точна і приблизна геолокація, доступ до фото).
-2. Без надання **всіх** дозволів застосунком неможливо користуватися.
-3. Застосунок запитує **точну** геолокацію (`ACCESS_FINE_LOCATION`), хоча йому потрібне лише місто.
-4. Для вибору фото використовується власний пікер, якому потрібен доступ до **всієї** медіатеки (`READ_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES`).
-5. Немає жодного механізму відстеження того, де і коли застосунок звертається до приватних даних.
-
-### Чому це важливо
-
-За дослідженням Pew Research Center, 84% американців вважають, що мало або зовсім не контролюють дані, які про них збирають компанії, а 52% відмовлялися від продукту чи сервісу через побоювання щодо приватності. Тобто прозорість і мінімізація збору даних прямо впливають на довіру користувачів і на аудиторію застосунку.
-
----
-
-## 2. Налаштування середовища
-
-1. Встановлено останню стабільну версію Android Studio.
-2. Клоновано репозиторій з кодом codelab:
-   ```bash
-   git clone https://github.com/android/privacy-codelab
-   ```
-3. В Android Studio відкрито модуль `PhotoLog_start`.
-4. Застосунок запущено на емуляторі / пристрої з Android 12 (API 31) або новішим. Перед входом на головний екран з'являється екран запиту дозволів, отже середовище налаштоване правильно.
-
-> Еталонне рішення розробників міститься в теці `PhotoLog_End`. Усі зміни в цій роботі внесено в `PhotoLog_start`.
-
----
-
-## 3. Запит дозволів у контексті
-
-**Принцип:** дозвіл слід запитувати тоді, коли користувач уперше взаємодіє з функцією, якій він потрібен. Тоді запит не стає несподіванкою, а користувач розуміє, навіщо він.
-
-### 3.1. Видалення примусового екрана дозволів
-
-Файл `MainActivity.kt`. Раніше стартовий екран залежав від того, чи надано всі дозволи:
-
-```kotlin
-val startNavigation =
-    if (permissionManager.hasAllPermissions) {
-        Screens.Home.route
-    } else {
-        Screens.Permissions.route
-    }
+```bash
+git clone https://github.com/android/privacy-codelab
 ```
 
-Тепер застосунок одразу відкриває головний екран:
+Відкрив проєкт в Android Studio і запустив `PhotoLog_start` на емуляторі. Одразу вилетів екран з проханням дати всі дозволи, тобто все запустилось правильно і можна починати.
+
+### 2. Дозволи тільки тоді, коли вони потрібні
+
+Ідея в тому, щоб питати дозвіл не при запуску, а тоді, коли людина сама натискає на кнопку, якій цей дозвіл потрібен. Тоді вона розуміє, навіщо це.
+
+**Прибрав екран дозволів.** У `MainActivity.kt` застосунок раніше перевіряв, чи є всі дозволи, і якщо ні, відкривав екран дозволів. Тепер він одразу відкриває головний екран:
 
 ```kotlin
 val startNavigation = Screens.Home.route
 ```
 
-Також:
+Також прибрав маршрут `Permissions` з навігації та видалив файли `PermissionScreen.kt`, `PermissionViewModel.kt` і `PermissionManager.kt`, бо вони більше не потрібні.
 
-- з `NavHost` видалено маршрут `composable(Screens.Permissions.route) { PermissionScreen(navController) }`;
-- з класу `Screens` видалено `object Permissions : Screens("permissions")`;
-- видалено файли `PermissionScreen.kt` та `PermissionViewModel.kt`;
-- видалено `PermissionManager.kt` (він перевіряв набір «усіх» дозволів, включно з дозволами на сховище), а також його ініціалізацію в `PhotoLogApplication.kt` і виклик `checkPermissions()` в `MainActivity.onResume()`.
+**Дозвіл на камеру.** У `AddLogScreen.kt` додав запит дозволу через `rememberLauncherForActivityResult` з контрактом `RequestPermission()`. Якщо дозвіл дали, відкривається камера, якщо ні, внизу показується повідомлення, що камера недоступна.
 
-### 3.2. Дозвіл на камеру
-
-Файл `AddLogScreen.kt`.
-
-**Крок 1.** Реєстрація `ActivityResult` для запиту дозволу через контракт `RequestPermission()`. Якщо дозвіл надано, стан передається у ViewModel і відкривається екран камери (якщо не перевищено ліміт фото). Якщо відхилено, показується Snackbar з поясненням:
+Коли користувач натискає на кнопку камери, перевіряється три варіанти:
 
 ```kotlin
-val requestCameraPermission =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-        if (isGranted) {
-            viewModel.onPermissionChange(CAMERA, isGranted)
-            canAddPhoto {
-                navController.navigate(Screens.Camera.route)
-            }
-        } else {
-            coroutineScope.launch {
-                snackbarHostState.showSnackbar("Camera currently disabled due to denied permission.")
-            }
-        }
-    }
-```
-
-**Крок 3.** Діалог-пояснення (rationale), навіщо застосунку камера:
-
-```kotlin
-var showExplanationDialogForCameraPermission by remember { mutableStateOf(false) }
-if (showExplanationDialogForCameraPermission) {
-    CameraExplanationDialog(
-        onConfirm = {
-            requestCameraPermission.launch(CAMERA)
-            showExplanationDialogForCameraPermission = false
-        },
-        onDismiss = { showExplanationDialogForCameraPermission = false },
-    )
+when {
+    state.hasCameraAccess -> navController.navigate(Screens.Camera.route)
+    ActivityCompat.shouldShowRequestPermissionRationale(
+        context.getActivity(), CAMERA
+    ) -> showExplanationDialogForCameraPermission = true
+    else -> requestCameraPermission.launch(CAMERA)
 }
 ```
 
-**Кроки 2 і 4.** Перевірка дозволу при натисканні кнопки камери. Якщо система рекомендує показати пояснення (`shouldShowRequestPermissionRationale()`), спочатку показується діалог; інакше одразу системний запит:
+Тобто якщо дозвіл вже є, просто відкриваємо камеру. Якщо система каже, що варто пояснити, навіщо він потрібен (`shouldShowRequestPermissionRationale`), спочатку показуємо діалог з поясненням. В інших випадках одразу просимо дозвіл.
 
-```kotlin
-canAddPhoto {
-    when {
-        state.hasCameraAccess -> navController.navigate(Screens.Camera.route)
-        ActivityCompat.shouldShowRequestPermissionRationale(
-            context.getActivity(), CAMERA
-        ) -> showExplanationDialogForCameraPermission = true
-        else -> requestCameraPermission.launch(CAMERA)
-    }
-}
-```
+Ще додав допоміжну функцію `Context.getActivity()`, бо `shouldShowRequestPermissionRationale` потрібна саме Activity, а в Compose є тільки Context.
 
-Для отримання `Activity` з Compose-контексту додано функцію-розширення:
+**Дозвіл на геолокацію** зробив так само: запит дозволу, діалог з поясненням і перевірка при натисканні на «Get location».
 
-```kotlin
-fun Context.getActivity(): Activity {
-    var currentContext = this
-    while (currentContext is ContextWrapper) {
-        if (currentContext is Activity) {
-            return currentContext
-        }
-        currentContext = currentContext.baseContext
-    }
-    throw IllegalStateException("Permissions should be called in the context of an Activity")
-}
-```
+Тепер, якщо відмовитись від камери, все інше в застосунку працює нормально. А при повторному натисканні спочатку з'являється пояснення, і тільки після «Continue» системний запит.
 
-**Поведінка після змін:** якщо користувач відмовив у доступі до камери, решта функцій (галерея, геолокація) працює. Під час наступного натискання на камеру спершу з'являється пояснення, і системний запит показується лише після натискання «Continue». Якщо натиснути «Dismiss», застосунок більше не турбує користувача, а можливість запитати дозвіл пізніше зберігається.
+### 3. Тільки приблизна геолокація
 
-### 3.3. Дозвіл на геолокацію
+З Android 12 можна дати застосунку лише приблизну геолокацію (точність десь 3 км²). Для PhotoLog цього вистачає, бо треба знати тільки місто.
 
-**Крок 5.** Реєстрація `ActivityResult` для запиту геолокації. **Крок 6.** Діалог-пояснення `LocationExplanationDialog`. **Крок 7.** Перевірка, пояснення та запит дозволу при натисканні «Get location» (аналогічно до камери). Остаточний код (з урахуванням розділу 4, лише приблизна локація):
-
-```kotlin
-val requestLocationPermissions =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-        if (isGranted) {
-            viewModel.onPermissionChange(ACCESS_COARSE_LOCATION, isGranted)
-            viewModel.fetchLocation()
-        } else {
-            coroutineScope.launch {
-                snackbarHostState.showSnackbar("Location currently disabled due to denied permission.")
-            }
-        }
-    }
-
-var showExplanationDialogForLocationPermission by remember { mutableStateOf(false) }
-if (showExplanationDialogForLocationPermission) {
-    LocationExplanationDialog(
-        onConfirm = {
-            requestLocationPermissions.launch(ACCESS_COARSE_LOCATION)
-            showExplanationDialogForLocationPermission = false
-        },
-        onDismiss = { showExplanationDialogForLocationPermission = false },
-    )
-}
-```
-
-```kotlin
-LocationPicker(state.place) {
-    when {
-        state.hasLocationAccess -> viewModel.fetchLocation()
-        ActivityCompat.shouldShowRequestPermissionRationale(
-            context.getActivity(), ACCESS_COARSE_LOCATION
-        ) -> showExplanationDialogForLocationPermission = true
-        else -> requestLocationPermissions.launch(ACCESS_COARSE_LOCATION)
-    }
-}
-```
-
-### Підсумок розділу
-
-| Зміна | Користь |
-|---|---|
-| Запит дозволів у контексті, а не при запуску | Менше плутанини і менше відмов від застосунку |
-| Екрани-пояснення | Прозорість для користувача |
-| `shouldShowRequestPermissionRationale()` | Вищий відсоток згоди і менший ризик остаточної відмови в дозволі |
-
----
-
-## 4. Зменшення доступу до геолокації
-
-Починаючи з Android 12 користувач може надати застосунку лише **приблизну** геолокацію (точність у межах приблизно 3 км²). Для PhotoLog цього достатньо, бо потрібне лише місто, де зроблено фото.
-
-**Крок 8.** Launcher використовує контракт `RequestPermission()` (один дозвіл) замість `RequestMultiplePermissions()`, і в результаті обробляється лише `ACCESS_COARSE_LOCATION` (код наведено в п. 3.3).
-
-**Кроки 9 і 10.** Обидва виклики `launch()` (у діалозі-поясненні та в пункті «Location») змінено з
-
-```kotlin
-requestLocationPermissions.launch(arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION))
-```
-
-на
+Тому замість двох дозволів тепер запитується лише один:
 
 ```kotlin
 requestLocationPermissions.launch(ACCESS_COARSE_LOCATION)
 ```
 
-**`AddLogViewModel.kt`.** З методу `onPermissionChange()` видалено обробку точної геолокації:
+Що ще змінив:
+- у `AddLogViewModel.kt` прибрав обробку `ACCESS_FINE_LOCATION`;
+- з `AndroidManifest.xml` видалив рядок з `ACCESS_FINE_LOCATION`.
 
-```kotlin
-Manifest.permission.ACCESS_FINE_LOCATION -> {
-    uiState = uiState.copy(hasLocationAccess = isGranted)
-}
-```
+### 4. Photo Picker замість доступу до всіх фото
 
-**`AndroidManifest.xml`.** Видалено рядок:
+В Android 13 з'явився системний Photo Picker. Через нього користувач сам вибирає потрібні фото, і застосунку не треба давати доступ до всієї галереї. На Android 11–12 він теж працює через оновлення Google Play.
 
-```xml
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-```
-
----
-
-## 5. Мінімізація дозволів на сховище: Photo Picker
-
-Android 13 має системний **Photo Picker**, через який користувач обирає конкретні фото, не надаючи застосунку доступу до всієї медіатеки. Через Google Play System Updates його перенесено також на Android 11 і 12. На старіших пристроях контракт `PickMultipleVisualMedia` автоматично використовує `ACTION_OPEN_DOCUMENT`.
-
-**Крок 11.** Реєстрація `ActivityResult` для Photo Picker (`MAX_LOG_PHOTOS_LIMIT` = 3):
+Зареєстрував Photo Picker (максимум 3 фото):
 
 ```kotlin
 val pickImage = rememberLauncherForActivityResult(
@@ -262,69 +89,26 @@ val pickImage = rememberLauncherForActivityResult(
 )
 ```
 
-**Крок 12.** Кнопка «Add photo» тепер запускає системний пікер замість власного:
+І на кнопці «Add photo» тепер відкривається він:
 
 ```kotlin
-canAddPhoto {
-    pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-}
+pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
 ```
 
-**Видалення застарілого коду власного пікера** (він більше не потрібен):
+Після цього стара самописна галерея стала не потрібна, тому я її видалив: `PhotoPicker` і нижню шторку в `AddLogScreen.kt`, методи для неї у `AddLogViewModel.kt` і файл `MediaRepository.kt`. З маніфесту прибрав дозволи `READ_MEDIA_IMAGES` і `READ_EXTERNAL_STORAGE`.
 
-- `AddLogScreen.kt`: прибрано `ModalBottomSheetLayout`, стан `internalPhotoPickerState`, composable-функцію `PhotoPicker(...)` та пов'язані імпорти;
-- `AddLogViewModel.kt`: прибрано поле `localPickerPhotos` з `UiState`, методи `loadLocalPickerPictures()` і `onLocalPhotoPickerSelect()`, а також `MediaRepository`;
-- видалено файл `MediaRepository.kt`, який читав усю медіатеку через `MediaStore`;
-- `AndroidManifest.xml`: видалено дозволи на сховище:
-  ```xml
-  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-  ```
+### 5. Data Access Audit API
 
-Підсумок: доступ до фото тепер не потребує жодних дозволів, а користувач сам вирішує, які саме знімки передати застосунку.
+Це API з Android 11, яке дозволяє дізнатися, коли застосунок (або якась бібліотека всередині нього) звертається до приватних даних. Корисно, щоб знайти звернення, про які ти навіть не знав.
 
----
+У `MainActivity.kt` створив об'єкт `DataAccessAuditListener`, який наслідується від `AppOpsManager.OnOpNotedCallback`. У ньому три методи:
+- `onNoted()` — для синхронних звернень;
+- `onAsyncNoted()` — для асинхронних (у нас це камера і геолокація);
+- `onSelfNoted()` — рідкісний випадок, коли застосунок передає свій UID.
 
-## 6. Data Access Audit API
+Усі вони просто пишуть в лог, а для камери і геолокації ще додається емодзі 📸 і 🗺, щоб було видно одразу.
 
-Data Access Audit API (з Android 11) дає змогу виконувати певну дію (наприклад, писати в лог) щоразу, коли код застосунку **або** сторонньої бібліотеки/SDK звертається до приватних даних. Це допомагає знайти «забуті» звернення до даних, за які застосунок однаково відповідає.
-
-`AppOpsManager.OnOpNotedCallback` має три методи:
-
-| Метод | Коли викликається |
-|---|---|
-| `onNoted()` | Синхронні API (двосторонній виклик), дані повертаються одразу |
-| `onAsyncNoted()` | Асинхронні API з callback'ом (камера, геолокація) |
-| `onSelfNoted()` | Рідкісний випадок: застосунок передає власний UID у `noteOp()` |
-
-У PhotoLog доступ до камери та геолокації асинхронний, тому очікуємо виклики `onAsyncNoted()`.
-
-**Крок 1.** Створено об'єкт-слухач у `MainActivity.kt`. Для геолокації в лог пишеться емодзі карти, для камери емодзі фотоапарата:
-
-```kotlin
-@RequiresApi(Build.VERSION_CODES.R)
-object DataAccessAuditListener : AppOpsManager.OnOpNotedCallback() {
-    override fun onNoted(op: SyncNotedAppOp) {
-        Log.d("DataAccessAuditListener", "Sync Private Data Accessed: ${op.op}")
-    }
-
-    override fun onSelfNoted(op: SyncNotedAppOp) {
-        Log.d("DataAccessAuditListener", "Self Private Data accessed: ${op.op}")
-    }
-
-    override fun onAsyncNoted(asyncNotedAppOp: AsyncNotedAppOp) {
-        val emoji = when (asyncNotedAppOp.op) {
-            OPSTR_COARSE_LOCATION -> "🗺"
-            OPSTR_CAMERA -> "📸"
-            else -> "?"
-        }
-
-        Log.d("DataAccessAuditListener", "Async Private Data ($emoji) Accessed: ${asyncNotedAppOp.op}")
-    }
-}
-```
-
-**Крок 2.** Колбек зареєстровано якомога раніше, на початку `onCreate()`, бо система відстежує доступ лише після реєстрації:
+Зареєстрував цей колбек на самому початку `onCreate()`:
 
 ```kotlin
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -333,64 +117,37 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 }
 ```
 
-Результат можна побачити в Logcat за фільтром `DataAccessAuditListener` після отримання геолокації або відкриття камери.
+## Що в підсумку змінилось
 
----
+Дозволи в маніфесті:
+- було: `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`, `CAMERA`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`;
+- стало: тільки `CAMERA` і `ACCESS_COARSE_LOCATION`.
 
-## 7. Перелік змінених файлів
+Змінені файли: `MainActivity.kt`, `AddLogScreen.kt`, `AddLogViewModel.kt`, `PhotoLogApplication.kt`, `AndroidManifest.xml`.
 
-Усі шляхи відносно `PhotoLog_start/src/main/`.
+Видалені файли: `PermissionScreen.kt`, `PermissionViewModel.kt`, `PermissionManager.kt`, `MediaRepository.kt`.
 
-| Файл | Зміни |
-|---|---|
-| `java/.../MainActivity.kt` | Старт з Home Screen; видалено маршрут і об'єкт `Permissions`; додано `DataAccessAuditListener` та його реєстрацію |
-| `java/.../AddLogScreen.kt` | Запит дозволів камери та геолокації в контексті; діалоги-пояснення; лише `ACCESS_COARSE_LOCATION`; системний Photo Picker; видалено власний пікер; додано `Context.getActivity()` |
-| `java/.../AddLogViewModel.kt` | Видалено обробку `ACCESS_FINE_LOCATION`, `MediaRepository` і логіку власного пікера |
-| `java/.../PhotoLogApplication.kt` | Видалено ініціалізацію `PermissionManager` |
-| `java/.../PermissionScreen.kt` | **Видалено** |
-| `java/.../PermissionViewModel.kt` | **Видалено** |
-| `java/.../PermissionManager.kt` | **Видалено** |
-| `java/.../MediaRepository.kt` | **Видалено** |
-| `AndroidManifest.xml` | Видалено `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`, `ACCESS_FINE_LOCATION` |
+## Перевірка
 
-Дозволи в маніфесті **до** і **після**:
+Запускав на емуляторі. Перед перевіркою видаляв застосунок, щоб скинути дозволи.
 
-| До | Після |
-|---|---|
-| `READ_MEDIA_IMAGES` | — |
-| `READ_EXTERNAL_STORAGE` | — |
-| `CAMERA` | `CAMERA` |
-| `ACCESS_COARSE_LOCATION` | `ACCESS_COARSE_LOCATION` |
-| `ACCESS_FINE_LOCATION` | — |
-
----
-
-## 8. Перевірка результату
-
-Порядок перевірки на пристрої / емуляторі (Android 12+). Перед перевіркою застосунок слід видалити й установити заново, щоб скинути надані раніше дозволи.
-
-1. **Запуск.** Застосунок одразу відкриває головний екран, без запитів дозволів.
-2. **Add Log → «Add photo».** Відкривається системний Photo Picker, дозволів не запитується. Можна обрати до 3 фото.
-3. **Add Log → іконка камери.** З'являється системний запит дозволу на камеру.
-   - «Allow»: відкривається екран камери.
-   - «Don't allow»: Snackbar «Camera currently disabled due to denied permission.», інші функції працюють.
-   - Повторне натискання після відмови: спочатку діалог-пояснення «Camera access», системний запит лише після «Continue».
-4. **Add Log → «Get location».** Системний запит пропонує лише **приблизну** геолокацію (без вибору «Precise»). Після надання дозволу в полі з'являється назва міста.
-5. **Logcat** (фільтр `DataAccessAuditListener`). Після отримання геолокації та відкриття камери з'являються записи на зразок:
+1. Застосунок одразу відкривається на головному екрані, нічого не питає.
+2. «Add photo» відкриває системний вибір фото, без запиту дозволів.
+3. При натисканні на камеру з'являється запит дозволу. Якщо відмовити, внизу пише, що камера вимкнена. Якщо натиснути ще раз, спочатку з'являється вікно з поясненням.
+4. «Get location» пропонує тільки приблизну геолокацію, без вибору «Precise». Після дозволу з'являється назва міста.
+5. У Logcat за фільтром `DataAccessAuditListener` видно записи на кшталт:
    ```
    D/DataAccessAuditListener: Async Private Data (🗺) Accessed: android:coarse_location
    D/DataAccessAuditListener: Async Private Data (📸) Accessed: android:camera
    ```
 
----
+## Висновки
 
-## 9. Висновки
+У цій роботі я дізнався, як зробити Android-застосунок більш дбайливим до даних користувача:
 
-У ході лабораторної роботи застосунок PhotoLog перероблено відповідно до рекомендацій Android щодо приватності:
+- дозволи треба просити тоді, коли вони реально потрібні, і пояснювати, навіщо;
+- не варто брати більше даних, ніж треба: для міста вистачає приблизної геолокації;
+- для вибору фото краще використовувати системний Photo Picker, тоді дозволи взагалі не потрібні;
+- Data Access Audit API допомагає побачити, де саме застосунок звертається до приватних даних.
 
-1. **Дозволи запитуються в контексті**, а не всі одразу при запуску. Користувач може працювати з застосунком без надання дозволів, а для камери та геолокації додано пояснення, які показуються з урахуванням `shouldShowRequestPermissionRationale()`.
-2. **Доступ до геолокації зменшено** до приблизної (`ACCESS_COARSE_LOCATION`), бо застосунку потрібне лише місто.
-3. **Доступ до сховища більше не потрібен**: системний Photo Picker дозволяє обирати окремі фото без дозволів, а власний пікер і `MediaRepository` видалено.
-4. **Додано аудит доступу до даних** через `AppOpsManager.OnOpNotedCallback`, що дає змогу відстежувати звернення до камери та геолокації, зокрема зі сторонніх бібліотек.
-
-У результаті застосунок збирає мінімум даних, прозоро пояснює користувачу свої потреби і менше ризикує втратити його довіру. Саме ці фактори, за даними досліджень, впливають на те, чи користуватимуться люди застосунком.
+Тепер застосунок просить тільки два дозволи замість п'яти, і ним можна користуватися навіть без них.
