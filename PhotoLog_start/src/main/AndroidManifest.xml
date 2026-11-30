@@ -19,19 +19,12 @@
     xmlns:tools="http://schemas.android.com/tools"
     package="com.example.photolog_start">
 
-    <!-- region Storage permissions -->
-    <!--  TODO: Remove permissions as the Photo Picker doesn't need it  -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <!-- endregion -->
-
     <!-- region Camera permission -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- endregion -->
 
-    <!-- region Location permissions -->
+    <!-- region Location permission (approximate only) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- endregion -->
 
     <application

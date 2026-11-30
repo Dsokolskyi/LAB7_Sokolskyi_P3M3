@@ -40,8 +40,6 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.room.Room
 import com.example.photolog_start.AppDatabase.Companion.DB_NAME
 import com.google.android.gms.location.LocationServices
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -56,7 +54,6 @@ class AddLogViewModel(
     private val context: Context
         get() = getApplication()
 
-    private val mediaRepository = MediaRepository(context)
     private val db = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME).build()
     // endregion
 
@@ -68,8 +65,7 @@ class AddLogViewModel(
         val isSaved: Boolean = false,
         val date: Long,
         val place: String? = null,
-        val savedPhotos: List<File> = emptyList(),
-        val localPickerPhotos: List<Uri> = emptyList()
+        val savedPhotos: List<File> = emptyList()
     )
 
     var uiState by mutableStateOf(
@@ -108,9 +104,6 @@ class AddLogViewModel(
     fun onPermissionChange(permission: String, isGranted: Boolean) {
         when (permission) {
             Manifest.permission.ACCESS_COARSE_LOCATION -> {
-                uiState = uiState.copy(hasLocationAccess = isGranted)
-            }
-            Manifest.permission.ACCESS_FINE_LOCATION -> {
                 uiState = uiState.copy(hasLocationAccess = isGranted)
             }
             Manifest.permission.CAMERA -> {
@@ -167,20 +160,6 @@ class AddLogViewModel(
         }
     }
     // endregion
-
-    fun loadLocalPickerPictures() {
-        viewModelScope.launch {
-            val localPickerPhotos = mediaRepository.fetchImages().map { it.uri }.toList()
-            uiState = uiState.copy(localPickerPhotos = localPickerPhotos)
-        }
-    }
-
-    fun onLocalPhotoPickerSelect(photo: Uri) {
-        viewModelScope.launch {
-            photoSaver.cacheFromUri(photo)
-            refreshSavedPhotos()
-        }
-    }
 
     fun onPhotoPickerSelect(photos: List<Uri>) {
         viewModelScope.launch {
